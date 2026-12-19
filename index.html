@@ -201,7 +201,7 @@ section{padding:96px 0}
 .ar-sec{background:linear-gradient(180deg,var(--bg),#0d1530 50%,var(--bg))}
 .ar-grid{display:grid;grid-template-columns:1fr 1.1fr;gap:52px;align-items:center}
 .ar-viewer-wrap{position:relative;border:1px solid var(--line);border-radius:22px;overflow:hidden;background:radial-gradient(120% 120% at 50% 0%,#1a2650,#0a1122 70%);box-shadow:var(--shadow)}
-model-viewer{display:block;width:100%;height:520px;min-height:420px;background:radial-gradient(120% 120% at 50% 0%,#1a2650,#0a1122 70%);--poster-color:#0a1122;opacity:1;visibility:visible}
+model-viewer{display:block;width:100%;max-width:100%;height:520px;min-height:420px;direction:ltr;background:radial-gradient(120% 120% at 50% 0%,#1a2650,#0a1122 70%);--poster-color:#0a1122;opacity:1;visibility:visible}
 model-viewer:not(:defined){background:#0a1122}
 .ar-viewer-wrap,.modal-ar-wrap{background:#0a1122}
 .ar-tag{position:absolute;top:16px;inset-inline-start:16px;z-index:3;background:rgba(201,162,75,.94);color:#1c1507;font-weight:700;font-size:.82rem;padding:6px 16px;border-radius:999px}
@@ -596,10 +596,10 @@ footer h4{font-size:1.3rem;margin-bottom:18px;color:var(--gold-2)}
     </div>
     <div class="ar-viewer-wrap reveal">
       <span class="ar-tag">نموذج تجريبي</span>
-      <model-viewer id="arViewer"
+      <model-viewer id="arViewer" dir="ltr"
         alt="نموذج ثلاثي الأبعاد تجريبي لغرفة معيشة مفروشة"
         ar ar-modes="webxr scene-viewer" ar-placement="floor" ar-scale="fixed"
-        camera-controls auto-rotate auto-rotate-delay="1200" rotation-per-second="18deg"
+        camera-controls
         shadow-intensity="1" environment-intensity="1.1" exposure="1.05" loading="eager" reveal="auto"
         camera-orbit="14deg 84deg 5.5m" field-of-view="34deg" camera-target="0m 1.3m 0m"
         min-camera-orbit="auto 50deg 2m" max-camera-orbit="auto 92deg 9m">
@@ -849,7 +849,7 @@ footer h4{font-size:1.3rem;margin-bottom:18px;color:var(--gold-2)}
       <div class="feats" id="modalFeats"></div>
       <div class="modal-ar" id="modalAr">
         <div class="modal-ar-wrap">
-        <model-viewer id="modalViewer"
+        <model-viewer id="modalViewer" dir="ltr"
           alt="نموذج ثلاثي الأبعاد تجريبي لغرفة معيشة مفروشة" ar ar-modes="webxr scene-viewer" ar-placement="floor" ar-scale="fixed"
           camera-controls shadow-intensity="1" loading="lazy" reveal="auto"
           camera-orbit="14deg 84deg 5.5m" field-of-view="34deg" camera-target="0m 1.3m 0m"
@@ -1323,6 +1323,46 @@ footer h4{font-size:1.3rem;margin-bottom:18px;color:var(--gold-2)}
         if(viewer.focus) viewer.focus({preventScroll:true});
       }
     });
+    /* Canvas geometry fix: on this RTL page at DPR=2 the shadow-DOM canvas
+       was measured in device pixels and positioned off-frame (x=-586 in a
+       610px box), leaving a dark empty frame although loaded=true.
+       Force LTR + pin every shadow canvas to the box; only the .show
+       canvas stays visible, the spare canvas stays display:none. */
+    viewer.setAttribute("dir","ltr");
+    function pinCanvas(){
+      var root=viewer.shadowRoot; if(!root) return;
+      if(!root.querySelector("style[data-canvas-pin]")){
+        var st=document.createElement("style"); st.setAttribute("data-canvas-pin","");
+        st.textContent="canvas{position:absolute !important;inset:0 !important;"+
+          "width:100% !important;height:100% !important;max-width:100% !important;"+
+          "max-height:100% !important;margin:0 !important}"+
+          "canvas.show{display:block !important;visibility:visible !important;opacity:1 !important}"+
+          "canvas:not(.show){display:none !important}";
+        root.appendChild(st);
+      }
+      root.querySelectorAll("canvas").forEach(function(c){
+        c.style.position="absolute"; c.style.inset="0";
+        c.style.width="100%"; c.style.height="100%";
+        c.style.maxWidth="100%"; c.style.maxHeight="100%"; c.style.margin="0";
+        if(c.classList.contains("show")){ c.style.display="block"; c.style.visibility="visible"; c.style.opacity="1"; }
+      });
+    }
+    if(window.customElements && customElements.whenDefined){
+      customElements.whenDefined("model-viewer").then(function(){
+        pinCanvas(); requestAnimationFrame(pinCanvas);
+      });
+    }
+    viewer.addEventListener("load",function(){
+      pinCanvas();
+      requestAnimationFrame(function(){
+        pinCanvas();
+        /* Force a fresh render at the pinned size; otherwise the first
+           frame (drawn before pinning/textures) can stay blank. */
+        if(viewer.jumpCameraToGoal) viewer.jumpCameraToGoal();
+        if(viewer.requestUpdate) viewer.requestUpdate();
+      });
+    });
+    window.addEventListener("resize",pinCanvas);
     showLoading();
     viewer.src=MODEL_URL;
     /* If the model file is missing (not yet uploaded) the error event fires;
