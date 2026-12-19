@@ -867,7 +867,7 @@ footer h4{font-size:1.3rem;margin-bottom:18px;color:var(--gold-2)}
         <div class="modal-ar-wrap">
         <model-viewer id="modalViewer" dir="ltr"
           alt="نموذج ثلاثي الأبعاد تجريبي لغرفة معيشة مفروشة" ar ar-modes="webxr scene-viewer" ar-placement="floor" ar-scale="fixed"
-          camera-controls shadow-intensity="1" loading="lazy" reveal="auto"
+          camera-controls shadow-intensity="1" loading="eager" reveal="auto"
           camera-orbit="14deg 84deg 5.5m" field-of-view="34deg" camera-target="0m 1.3m 0m"
           min-camera-orbit="auto 50deg 2m" max-camera-orbit="auto 92deg 9m">
         </model-viewer>
@@ -1167,7 +1167,24 @@ footer h4{font-size:1.3rem;margin-bottom:18px;color:var(--gold-2)}
   modal.querySelectorAll("[data-close]").forEach(function(el){ el.addEventListener("click",closeModal); });
   document.addEventListener("keydown",function(e){ if(e.key==="Escape"&&modal.classList.contains("open")) closeModal(); });
   document.getElementById("modalArBtn").addEventListener("click",function(){
-    document.getElementById("modalAr").classList.toggle("show");
+    var block=document.getElementById("modalAr");
+    block.classList.toggle("show");
+    if(block.classList.contains("show")){
+      /* Viewer lived in a hidden block: after opening, re-measure at the
+         now-final size and (re)arm loading so it never stalls. */
+      requestAnimationFrame(function(){
+        var v=document.getElementById("modalViewer");
+        /* Re-insert while visible: registered hidden, model-viewer never
+           starts rendering / keeps a stale shared-renderer buffer size
+           (520px main-viewer height in this 420px element). */
+        if(v.parentNode) v.parentNode.appendChild(v);
+        if(v.__ensureLoad) v.__ensureLoad();
+        if(v.__forceRemeasure) v.__forceRemeasure();
+        /* Second pass once actually on screen: the shared renderer only
+           resizes to this element after it has ticked while visible. */
+        setTimeout(function(){ if(v.__forceRemeasure) v.__forceRemeasure(); },900);
+      });
+    }
   });
 
   /* ===== Booking ===== */
@@ -1356,15 +1373,14 @@ footer h4{font-size:1.3rem;margin-bottom:18px;color:var(--gold-2)}
         st.textContent="canvas{position:absolute !important;inset:0 !important;"+
           "width:100% !important;height:100% !important;max-width:100% !important;"+
           "max-height:100% !important;margin:0 !important}"+
-          "canvas.show{display:block !important;visibility:visible !important;opacity:1 !important}"+
-          "canvas:not(.show){display:none !important}";
+          "canvas{display:block !important;visibility:visible !important;opacity:1 !important}";
         root.appendChild(st);
       }
       root.querySelectorAll("canvas").forEach(function(c){
         c.style.position="absolute"; c.style.inset="0";
         c.style.width="100%"; c.style.height="100%";
         c.style.maxWidth="100%"; c.style.maxHeight="100%"; c.style.margin="0";
-        if(c.classList.contains("show")){ c.style.display="block"; c.style.visibility="visible"; c.style.opacity="1"; }
+        c.style.display="block"; c.style.visibility="visible"; c.style.opacity="1";
       });
     }
     if(window.customElements && customElements.whenDefined){
@@ -1392,10 +1408,14 @@ footer h4{font-size:1.3rem;margin-bottom:18px;color:var(--gold-2)}
     function forceRemeasure(){
       if(remeasuring || !viewer.clientWidth || !viewer.clientHeight) return;
       remeasuring=true; lastRemeasure=Date.now();
-      var h=viewer.clientHeight;
-      viewer.style.height=(h+1)+"px";
-      requestAnimationFrame(function(){
-        viewer.style.height=h+"px"; window.dispatchEvent(new Event("resize"));
+      var h=viewer.clientHeight, w=viewer.clientWidth;
+      /* Toggle BOTH dimensions by 2px and hold briefly: a 1px height-only
+         toggle inside one frame gets coalesced by ResizeObserver, leaving
+         a stale buffer (modal: 610x520 buffer in a 773x420 element). */
+      viewer.style.height=(h+2)+"px"; viewer.style.width=(w-2)+"px";
+      setTimeout(function(){
+        viewer.style.height=h+"px"; viewer.style.width=w+"px";
+        window.dispatchEvent(new Event("resize"));
         requestAnimationFrame(function(){
           pinCanvas();
           var MV = customElements.get("model-viewer");
@@ -1412,7 +1432,7 @@ footer h4{font-size:1.3rem;margin-bottom:18px;color:var(--gold-2)}
               pinCanvas(); remeasuring=false;
               /* Buffer must end exactly clientSize x DPR; if the toggle
                  left it 1px off, re-measure again (max 3 tries). */
-              var c=viewer.shadowRoot && viewer.shadowRoot.querySelector("canvas.show");
+              var c=viewer.shadowRoot && viewer.shadowRoot.querySelector("canvas");
               var dpr=window.devicePixelRatio||1;
               if(c && remeasureTries<3 &&
                  (c.height!==Math.round(viewer.clientHeight*dpr) ||
@@ -1422,7 +1442,7 @@ footer h4{font-size:1.3rem;margin-bottom:18px;color:var(--gold-2)}
             }
           })();
         });
-      });
+      },60);
     }
     function settleRemeasure(){
       var fonts=(document.fonts && document.fonts.ready) ? document.fonts.ready : Promise.resolve();
@@ -1442,13 +1462,33 @@ footer h4{font-size:1.3rem;margin-bottom:18px;color:var(--gold-2)}
         }
       }).observe(viewer);
     }
+    var stallTimer=null;
+    function armStall(){
+      clearTimeout(stallTimer);
+      stallTimer=setTimeout(function(){
+        if(loading.classList.contains("show") && !viewer.loaded) showError();
+      }, 20000);
+    }
+    viewer.addEventListener("load",function(){ clearTimeout(stallTimer); });
+    /* Exposed for the modal: opening a previously-hidden block must
+       re-measure and restart loading/stall-guard from that moment,
+       not from page load (lazy+hidden never started loading). */
+    viewer.__forceRemeasure=forceRemeasure;
+    viewer.__ensureLoad=function(){
+      if(viewer.loaded){
+        hideLoading(); errorBox.classList.remove("show");
+        /* Loaded while hidden: modelIsVisible stays false until revealed. */
+        if(viewer.dismissPoster) viewer.dismissPoster();
+        if(viewer.requestUpdate) viewer.requestUpdate();
+        return;
+      }
+      showLoading();
+      if(!viewer.src) viewer.src=MODEL_URL;
+      armStall();
+    };
     showLoading();
     viewer.src=MODEL_URL;
-    /* If the model file is missing (not yet uploaded) the error event fires;
-       also guard a silent stall so the visitor never stares at an empty box. */
-    setTimeout(function(){
-      if(loading.classList.contains("show") && !viewer.loaded) showError();
-    }, 20000);
+    armStall();
   }
   setupViewer("arViewer","arLoading","arError","arErrorImg","arActionBtn");
   setupViewer("modalViewer","modalArLoading","modalArError","modalArErrorImg","modalArActionBtn");
