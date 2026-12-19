@@ -396,7 +396,10 @@ footer h4{font-size:1.3rem;margin-bottom:18px;color:var(--gold-2)}
   .split-media::before{inset:12px -8px -12px 12px}
   model-viewer{height:420px;min-height:360px}
   .modal-ar model-viewer{height:340px;min-height:300px}
-  .ar-action-btn{min-width:min(260px,calc(100% - 32px));bottom:84px}
+  /* Hint wraps to 3-4 lines on mobile (~93-117px tall at bottom:16px);
+     raise the button clear of it with >=12px gap (was bottom:84px,
+     overlapping the hint's first line by 25px at 390px). */
+  .ar-action-btn{min-width:min(260px,calc(100% - 32px));bottom:152px}
   .modal-ar .ar-action-btn{bottom:16px}
   body{padding-bottom:calc(104px + env(safe-area-inset-bottom,0px))}
   .wa-float{width:54px;height:54px;left:14px;bottom:calc(14px + env(safe-area-inset-bottom,0px))}
