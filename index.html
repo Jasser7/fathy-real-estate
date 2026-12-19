@@ -18,6 +18,19 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Amiri:ital,wght@0,400;0,700;1,400&family=IBM+Plex+Sans+Arabic:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
 <script type="module" src="https://ajax.googleapis.com/ajax/libs/model-viewer/4.1.0/model-viewer.min.js"></script>
+<script type="module">
+  /* model-viewer 4.1: minimumRenderScale is a static JS property, not an
+     attribute. Default allows dynamic downscaling to 0.5 (steps
+     1/.79/.62/.5) on slow frames, which left the WebGL viewport at
+     79%/50% of the frame intermittently. Lock it to 1 before first render. */
+  customElements.whenDefined("model-viewer").then(function(){
+    var MV = customElements.get("model-viewer");
+    if(MV) MV.minimumRenderScale = 1;
+    document.querySelectorAll("model-viewer").forEach(function(v){
+      if(v.requestUpdate) v.requestUpdate();
+    });
+  });
+</script>
 <!--
   WordPress mapping (final delivery target):
   - Listings  -> Custom Post Type "fathy_listing"
@@ -1323,7 +1336,11 @@ footer h4{font-size:1.3rem;margin-bottom:18px;color:var(--gold-2)}
         if(viewer.focus) viewer.focus({preventScroll:true});
       }
     });
-    /* Canvas geometry fix: on this RTL page at DPR=2 the shadow-DOM canvas
+    /* on both viewers: model-viewer otherwise
+       dynamically drops its render scale (steps 1/.79/.62/.5) on slow
+       frames, leaving the WebGL viewport at half size (305x260 in a
+       610x520 canvas) and the model drawn in the top-left quarter.
+       Canvas geometry fix: on this RTL page at DPR=2 the shadow-DOM canvas
        was measured in device pixels and positioned off-frame (x=-586 in a
        610px box), leaving a dark empty frame although loaded=true.
        Force LTR + pin every shadow canvas to the box; only the .show
@@ -1363,6 +1380,54 @@ footer h4{font-size:1.3rem;margin-bottom:18px;color:var(--gold-2)}
       });
     });
     window.addEventListener("resize",pinCanvas);
+    /* Lock measurement after everything settles: intermittent runs had the
+       viewport at 79%/50% of the frame (render-scale steps) or stale
+       aspect when size was read during load/font swap. After fonts+load,
+       and on any later size change (incl. modal opening 0 -> final),
+       force model-viewer to re-measure at the final size. */
+    var remeasuring=false, lastW=0, lastH=0;
+    function forceRemeasure(){
+      if(remeasuring || !viewer.clientWidth || !viewer.clientHeight) return;
+      remeasuring=true;
+      var h=viewer.clientHeight;
+      viewer.style.height=(h+1)+"px";
+      requestAnimationFrame(function(){
+        viewer.style.height="";
+        requestAnimationFrame(function(){
+          pinCanvas();
+          var MV = customElements.get("model-viewer");
+    if(MV) MV.minimumRenderScale = 1;
+          /* Drive ~30 frames so model-viewer's render-scale step clamps
+             back to 1 (it only re-evaluates scale while ticking; a static
+             scene otherwise keeps a stale 0.79/0.5 viewport). */
+          var frames=0;
+          (function tick(){
+            if(viewer.jumpCameraToGoal) viewer.jumpCameraToGoal();
+            if(viewer.requestUpdate) viewer.requestUpdate();
+            if(++frames<30) requestAnimationFrame(tick);
+            else { pinCanvas(); remeasuring=false; }
+          })();
+        });
+      });
+    }
+    function settleRemeasure(){
+      var fonts=(document.fonts && document.fonts.ready) ? document.fonts.ready : Promise.resolve();
+      var loaded=(document.readyState==="complete") ? Promise.resolve()
+        : new Promise(function(r){ window.addEventListener("load",r,{once:true}); });
+      Promise.all([fonts,loaded]).then(function(){
+        requestAnimationFrame(forceRemeasure);
+      });
+    }
+    viewer.addEventListener("load",settleRemeasure);
+    if(window.ResizeObserver){
+      new ResizeObserver(function(){
+        var w=viewer.clientWidth, h=viewer.clientHeight;
+        if(w && h && (Math.abs(w-lastW)>1 || Math.abs(h-lastH)>1)){
+          lastW=w; lastH=h;
+          if(viewer.loaded) forceRemeasure();
+        }
+      }).observe(viewer);
+    }
     showLoading();
     viewer.src=MODEL_URL;
     /* If the model file is missing (not yet uploaded) the error event fires;
