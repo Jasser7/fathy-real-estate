@@ -1385,14 +1385,14 @@ footer h4{font-size:1.3rem;margin-bottom:18px;color:var(--gold-2)}
        aspect when size was read during load/font swap. After fonts+load,
        and on any later size change (incl. modal opening 0 -> final),
        force model-viewer to re-measure at the final size. */
-    var remeasuring=false, lastW=0, lastH=0;
+    var remeasuring=false, lastW=0, lastH=0, remeasureTries=0, lastRemeasure=0;
     function forceRemeasure(){
       if(remeasuring || !viewer.clientWidth || !viewer.clientHeight) return;
-      remeasuring=true;
+      remeasuring=true; lastRemeasure=Date.now();
       var h=viewer.clientHeight;
       viewer.style.height=(h+1)+"px";
       requestAnimationFrame(function(){
-        viewer.style.height="";
+        viewer.style.height=h+"px"; window.dispatchEvent(new Event("resize"));
         requestAnimationFrame(function(){
           pinCanvas();
           var MV = customElements.get("model-viewer");
@@ -1405,7 +1405,18 @@ footer h4{font-size:1.3rem;margin-bottom:18px;color:var(--gold-2)}
             if(viewer.jumpCameraToGoal) viewer.jumpCameraToGoal();
             if(viewer.requestUpdate) viewer.requestUpdate();
             if(++frames<30) requestAnimationFrame(tick);
-            else { pinCanvas(); remeasuring=false; }
+            else {
+              pinCanvas(); remeasuring=false;
+              /* Buffer must end exactly clientSize x DPR; if the toggle
+                 left it 1px off, re-measure again (max 3 tries). */
+              var c=viewer.shadowRoot && viewer.shadowRoot.querySelector("canvas.show");
+              var dpr=window.devicePixelRatio||1;
+              if(c && remeasureTries<3 &&
+                 (c.height!==Math.round(viewer.clientHeight*dpr) ||
+                  c.width!==Math.round(viewer.clientWidth*dpr))){
+                remeasureTries++; forceRemeasure();
+              } else remeasureTries=0;
+            }
           })();
         });
       });
@@ -1424,7 +1435,7 @@ footer h4{font-size:1.3rem;margin-bottom:18px;color:var(--gold-2)}
         var w=viewer.clientWidth, h=viewer.clientHeight;
         if(w && h && (Math.abs(w-lastW)>1 || Math.abs(h-lastH)>1)){
           lastW=w; lastH=h;
-          if(viewer.loaded) forceRemeasure();
+          if(viewer.loaded && !remeasuring && Date.now()-lastRemeasure>1500) forceRemeasure();
         }
       }).observe(viewer);
     }
