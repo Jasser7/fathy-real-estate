@@ -201,7 +201,9 @@ section{padding:96px 0}
 .ar-sec{background:linear-gradient(180deg,var(--bg),#0d1530 50%,var(--bg))}
 .ar-grid{display:grid;grid-template-columns:1fr 1.1fr;gap:52px;align-items:center}
 .ar-viewer-wrap{position:relative;border:1px solid var(--line);border-radius:22px;overflow:hidden;background:radial-gradient(120% 120% at 50% 0%,#1a2650,#0a1122 70%);box-shadow:var(--shadow)}
-model-viewer{display:block;width:100%;height:520px;min-height:420px;background:radial-gradient(120% 120% at 50% 0%,#1a2650,#0a1122 70%);--poster-color:#0a1122}
+model-viewer{display:block;width:100%;height:520px;min-height:420px;background:radial-gradient(120% 120% at 50% 0%,#1a2650,#0a1122 70%);--poster-color:#0a1122;opacity:1;visibility:visible}
+model-viewer:not(:defined){background:#0a1122}
+.ar-viewer-wrap,.modal-ar-wrap{background:#0a1122}
 .ar-tag{position:absolute;top:16px;inset-inline-start:16px;z-index:3;background:rgba(201,162,75,.94);color:#1c1507;font-weight:700;font-size:.82rem;padding:6px 16px;border-radius:999px}
 .ar-hint{position:absolute;bottom:16px;inset-inline:16px;z-index:3;text-align:center;color:var(--muted);font-size:.86rem;background:rgba(8,13,26,.72);border:1px solid var(--line-soft);border-radius:12px;padding:9px 14px;backdrop-filter:blur(6px)}
 .ar-action-btn{position:absolute;bottom:76px;left:50%;transform:translateX(-50%);z-index:6;min-width:240px;min-height:58px;padding:14px 34px;font-size:1.06rem;font-weight:700;white-space:nowrap;box-shadow:0 14px 36px rgba(0,0,0,.5)}
@@ -308,8 +310,9 @@ footer h4{font-size:1.3rem;margin-bottom:18px;color:var(--gold-2)}
 .foot-bar{border-top:1px solid var(--line-soft);padding:22px 0 30px;display:flex;flex-wrap:wrap;gap:8px 28px;justify-content:space-between;color:var(--faint);font-size:.86rem}
 
 /* floating whatsapp */
-.wa-float{position:fixed;z-index:45;left:20px;bottom:calc(20px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));width:62px;height:62px;border-radius:50%;background:var(--wa);display:grid;place-items:center;box-shadow:0 14px 34px rgba(0,0,0,.5);transition:.25s}
-.wa-float:hover{transform:translateY(-3px) scale(1.04)}
+.wa-float{position:fixed;z-index:45;left:20px;bottom:calc(20px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));width:62px;height:62px;border-radius:50%;background:var(--wa);display:grid;place-items:center;box-shadow:0 14px 34px rgba(0,0,0,.5);opacity:0;visibility:hidden;pointer-events:none;transform:translateY(18px) scale(.92);transition:opacity .35s ease,transform .35s ease,visibility .35s}
+.wa-float.show{opacity:1;visibility:visible;pointer-events:auto;transform:none}
+.wa-float.show:hover{transform:translateY(-3px) scale(1.04)}
 .wa-float svg{width:32px;height:32px;fill:#06280f}
 
 /* modal */
@@ -1286,14 +1289,21 @@ footer h4{font-size:1.3rem;margin-bottom:18px;color:var(--gold-2)}
     if(!viewer) return;
     var posterListing=byId("villa-abhur");
     if(posterListing){
-      viewer.poster=posterListing.img;
-      var ei=document.getElementById(errorImgId); if(ei) ei.src=posterListing.img;
+      /* Do NOT set viewer.poster: with a poster set, model-viewer keeps its
+         internal canvas display:none until the poster is dismissed, which
+         left a white/empty rectangle after load on the live site. Our own
+         loading overlay covers the wait instead. */
+      var ei=document.getElementById(errorImgId);
+      if(ei){ ei.onerror=function(){ ei.style.display="none"; }; ei.src=posterListing.img; }
     }
     function showLoading(){ loading.classList.add("show"); errorBox.classList.remove("show"); }
     function hideLoading(){ loading.classList.remove("show"); }
     function showError(){ hideLoading(); errorBox.classList.add("show"); }
     viewer.addEventListener("load",function(){
       hideLoading(); errorBox.classList.remove("show");
+      /* Belt and braces: force reveal so canvas is visible immediately. */
+      if(viewer.dismissPoster) viewer.dismissPoster();
+      viewer.style.opacity="1"; viewer.style.visibility="visible";
       if(isIOS){ actionBtn.textContent="جرّب العرض ثلاثي الأبعاد داخل الصفحة"; }
       else if(!viewer.canActivateAR){ actionBtn.textContent="العرض ثلاثي الأبعاد داخل الصفحة"; }
       else { actionBtn.textContent="اعرضها في مكانك AR"; }
@@ -1327,6 +1337,8 @@ footer h4{font-size:1.3rem;margin-bottom:18px;color:var(--gold-2)}
     btn.addEventListener("click",function(){
       var v=document.getElementById(btn.dataset.retryViewer);
       var wrap=btn.closest(".viewer-status"); if(wrap) wrap.classList.remove("show");
+      var ld=document.getElementById(btn.dataset.retryViewer==="arViewer"?"arLoading":"modalArLoading");
+      if(ld) ld.classList.add("show");
       v.src=""; requestAnimationFrame(function(){ v.src=MODEL_URL; });
     });
   });
@@ -1348,7 +1360,15 @@ footer h4{font-size:1.3rem;margin-bottom:18px;color:var(--gold-2)}
 
   /* ===== Nav / menu / reveal / counters ===== */
   var nav=document.getElementById("siteNav");
-  window.addEventListener("scroll",function(){ nav.classList.toggle("scrolled",window.scrollY>40); },{passive:true});
+  var waFloat=document.getElementById("waFloat");
+  function onScroll(){
+    nav.classList.toggle("scrolled",window.scrollY>40);
+    /* Keep the floating WhatsApp button off the hero so it never covers
+       «ابحث الآن» on mobile; reveal it once the visitor scrolls past. */
+    if(waFloat) waFloat.classList.toggle("show",window.scrollY>600);
+  }
+  window.addEventListener("scroll",onScroll,{passive:true});
+  onScroll();
   var burger=document.getElementById("burger"), menu=document.getElementById("mobileMenu");
   burger.addEventListener("click",function(){
     var open=menu.classList.toggle("open");
